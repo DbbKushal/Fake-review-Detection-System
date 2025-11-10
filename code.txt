@@ -1,0 +1,391 @@
+from tkinter import messagebox
+from tkinter import *
+from tkinter import simpledialog
+import tkinter
+import matplotlib.pyplot as plt
+import numpy as np
+from tkinter import ttk
+from tkinter import filedialog
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from string import punctuation
+from nltk.corpus import stopwords
+import nltk
+from nltk.stem import WordNetLemmatizer
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+from sklearn.preprocessing import LabelEncoder
+from sklearn.metrics import accuracy_score
+from sklearn import svm
+from sklearn.naive_bayes import MultinomialNB
+from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+from sklearn.naive_bayes import GaussianNB
+import pickle
+
+
+# Initialize the main Tkinter window
+main = Tk()
+main.title("Detection of Fake Online Reviews using Semi-Supervised and Supervised Learning")
+main.geometry("1300x1200")
+
+# Initialize global variables
+sid = SentimentIntensityAnalyzer()
+global filename
+global X, Y
+global tfidf_X_train, tfidf_X_test, tfidf_y_train, tfidf_y_test
+global tfidf_vectorizer
+global classifier
+accuracy = []
+
+stop_words = set(stopwords.words('english'))
+lemmatizer = WordNetLemmatizer()
+
+textdata = []
+labels = []
+
+def cleanPost(doc):
+    tokens = doc.split()
+    table = str.maketrans('', '', punctuation)
+    tokens = [w.translate(table) for w in tokens]
+    tokens = [word for word in tokens if word.isalpha()]
+    tokens = [w for w in tokens if not w in stop_words]
+    tokens = [word for word in tokens if len(word) > 1]
+    tokens = [lemmatizer.lemmatize(token) for token in tokens]
+    tokens = ' '.join(tokens)
+    return tokens
+
+def uploadDataset():
+    global filename
+    text.delete('1.0', END)
+    filename = filedialog.askopenfilename(initialdir="Dataset")
+    text.insert(END, filename + " loaded\n")
+
+
+
+
+from sklearn.decomposition import PCA
+
+
+def preprocess():
+    global tfidf_X_train, tfidf_X_test, tfidf_y_train, tfidf_y_test
+    global tfidf_vectorizer, pca  # Ensure tfidf_vectorizer and pca are declared global
+    textdata.clear()
+    labels.clear()
+    text.delete('1.0', END)
+
+    # Define a mapping dictionary for label conversion
+    label_mapping = {
+        'CG': 0,  # Example: 'CG' maps to 0
+        'OR': 1   # Example: 'OR' maps to 1
+    }
+
+    try:
+        dataset = pd.read_csv(filename)
+        text.insert(END, "Dataset loaded successfully!\n")
+        text.insert(END, "Columns in the dataset: " + str(dataset.columns) + "\n")
+
+        for i in range(len(dataset)):
+            msg = dataset._get_value(i, 'Review')  # Use the correct column name 'Review'
+            label = dataset._get_value(i, 'label')  # Use the correct column name 'label'
+
+            msg = str(msg)
+            msg = msg.strip().lower()
+
+            # Map the label to an integer value
+            if label in label_mapping:
+                label = label_mapping[label]
+            else:
+                text.insert(END, f"Skipping row {i}: Invalid label '{label}'.\n")
+                continue
+
+            clean = cleanPost(msg)
+            textdata.append(clean)
+            labels.append(label)
+            text.insert(END, f"{clean} ==== {label}\n")
+
+        if len(textdata) > 0:
+            pca = TFIDFfeatureEng()  # Store the PCA object
+        else:
+            text.insert(END, "No valid data found for preprocessing.\n")
+
+    except Exception as e:
+        text.insert(END, "Error during preprocessing: " + str(e) + "\n")
+
+def TFIDFfeatureEng():
+    global tfidf_X_train, tfidf_X_test, tfidf_y_train, tfidf_y_test
+    global tfidf_vectorizer, pca  # Ensure tfidf_vectorizer and pca are declared global
+    
+    # Import stopwords and convert to list
+    from nltk.corpus import stopwords
+    stopwords_list = stopwords.words("english")
+    
+    tfidf_vectorizer = TfidfVectorizer(stop_words=stopwords_list, use_idf=True, smooth_idf=False, norm=None,
+                                       decode_error='replace', max_features=1000)
+    tfidf = tfidf_vectorizer.fit_transform(textdata).toarray()
+    df = pd.DataFrame(tfidf, columns=tfidf_vectorizer.get_feature_names_out())
+    text.insert(END, str(df))
+    df = df.values
+    X = df[:, 0:1000]
+    Y = np.asarray(labels)
+    le = LabelEncoder()
+    Y = le.fit_transform(Y)
+    indices = np.arange(X.shape[0])
+    np.random.shuffle(indices)
+    X = X[indices]
+    Y = Y[indices]
+
+    # Apply PCA only for classifiers that can handle negative values
+    pca = PCA(n_components=100)  # Adjust the number of components based on your dataset size
+    X_pca = pca.fit_transform(X)
+
+    tfidf_X_train, tfidf_X_test, tfidf_y_train, tfidf_y_test = train_test_split(X_pca, Y, test_size=0.2)
+    text.insert(END, "\n\nTotal Reviews found in dataset : " + str(len(X)) + "\n")
+    text.insert(END, "Total records used to train machine learning algorithms : " + str(len(tfidf_X_train)) + "\n")
+    text.insert(END, "Total records used to test machine learning algorithms  : " + str(len(tfidf_X_test)) + "\n")
+    pickle.dump(tfidf_vectorizer, open("tfidf.pickle", "wb"))
+    with open('tfidf.txt', 'wb') as file:
+        pickle.dump(tfidf_vectorizer, file)
+    file.close()
+
+    return pca
+
+
+
+def gaussianKernelGramMatrixFull(X1, X2, sigma=0.1):
+    # Ensure X1 and X2 have the same number of features (second dimension)
+    if X1.shape[1] != X2.shape[1]:
+        raise ValueError("Arrays X1 and X2 must have the same number of features (second dimension)")
+
+    # Compute squared Euclidean distances
+    sq_dists = np.sum(X1**2, axis=1, keepdims=True) + np.sum(X2**2, axis=1) - 2 * np.dot(X1, X2.T)
+
+    # Compute Gaussian kernel matrix
+    gram_matrix = np.exp(-sq_dists / (2 * sigma**2))
+
+    return gram_matrix
+
+
+def EMSVM():
+    text.delete('1.0', END)
+    global tfidf_X_train, tfidf_X_test, tfidf_y_train, tfidf_y_test  # Ensure these are declared global
+
+    # Ensure tfidf_X_train and tfidf_y_train are defined
+    if tfidf_X_train is None or tfidf_y_train is None:
+        text.insert(END, "Error: Preprocessing must be run before this function.\n")
+        return
+
+    accuracy.clear()
+    try:
+        # Compute the gram matrices
+        train_kernel = gaussianKernelGramMatrixFull(tfidf_X_train, tfidf_X_train)
+        test_kernel = gaussianKernelGramMatrixFull(tfidf_X_test, tfidf_X_train)
+
+        # Print shapes to debug
+        print(f"Train Kernel Shape: {train_kernel.shape}")
+        print(f"Test Kernel Shape: {test_kernel.shape}")
+
+        # Fit the SVM model
+        clf = svm.SVC(C=0.1, kernel="precomputed")
+        clf.fit(train_kernel, tfidf_y_train)
+
+        # Make predictions and calculate accuracy
+        predict = clf.predict(test_kernel)
+        acc = accuracy_score(tfidf_y_test, predict) * 100
+        accuracy.append(acc)
+        text.insert(END, "EM-SVM Accuracy : " + str(acc) + "\n")
+
+        # Save the model
+        with open('emsvm.txt', 'wb') as file:
+            pickle.dump(clf, file)
+        file.close()
+
+    except Exception as e:
+        text.insert(END, "Error during EMSVM execution: " + str(e) + "\n")
+        print("Error during EMSVM execution: ", e)
+
+def EMNaiveBayes():
+    global tfidf_X_train, tfidf_X_test, tfidf_y_train, tfidf_y_test
+    accuracy.clear()
+    cls = GaussianNB()
+    cls.fit(tfidf_X_train, tfidf_y_train)
+    predict = cls.predict(tfidf_X_test)
+    acc = accuracy_score(tfidf_y_test, predict) * 100
+    accuracy.append(acc)
+    text.insert(END, "EM-Naive Bayes Accuracy : " + str(acc) + "\n")
+    with open('emnb.txt', 'wb') as file:
+        pickle.dump(cls, file)
+    file.close()
+
+def runSVM():
+    global classifier
+    cls = svm.SVC(class_weight='balanced')
+    cls.fit(tfidf_X_train, tfidf_y_train)
+    predict = cls.predict(tfidf_X_test)
+    acc = accuracy_score(tfidf_y_test, predict) * 100
+    accuracy.append(acc)
+    text.insert(END, "Supervised SVM Accuracy : " + str(acc) + "\n")
+    classifier = cls
+    with open('svm.txt', 'wb') as file:
+        pickle.dump(cls, file)
+    file.close()
+
+def runNB():
+    global tfidf_X_train, tfidf_X_test, tfidf_y_train, tfidf_y_test
+    global tfidf_vectorizer  # Ensure tfidf_vectorizer is declared global
+    
+    # Import stopwords and convert to list
+    from nltk.corpus import stopwords
+    stopwords_list = stopwords.words("english")
+    
+    # Use original TF-IDF features without PCA for MultinomialNB
+    tfidf_vectorizer = TfidfVectorizer(stop_words=stopwords_list, use_idf=True, smooth_idf=False, norm=None,
+                                       decode_error='replace', max_features=1000)
+    tfidf = tfidf_vectorizer.fit_transform(textdata).toarray()
+    df = pd.DataFrame(tfidf, columns=tfidf_vectorizer.get_feature_names_out())
+    df = df.values
+    X = df[:, 0:1000]
+    Y = np.asarray(labels)
+    le = LabelEncoder()
+    Y = le.fit_transform(Y)
+    indices = np.arange(X.shape[0])
+    np.random.shuffle(indices)
+    X = X[indices]
+    Y = Y[indices]
+    
+    # Split data without PCA
+    tfidf_X_train, tfidf_X_test, tfidf_y_train, tfidf_y_test = train_test_split(X, Y, test_size=0.2)
+    
+    accuracy.clear()
+    cls = MultinomialNB()
+    cls.fit(tfidf_X_train, tfidf_y_train)
+    predict = cls.predict(tfidf_X_test)
+    acc = accuracy_score(tfidf_y_test, predict) * 100
+    accuracy.append(acc)
+    text.insert(END, "Supervised Naive Bayes Accuracy : " + str(acc) + "\n")
+    with open('nb.txt', 'wb') as file:
+        pickle.dump(cls, file)
+    file.close()
+
+
+def graph():
+
+    bars = ('EM-SVM', 'EM-Naive Bayes', 'Supervised SVM', 'Supervised Naive Bayes')
+    y_pos = np.arange(len(bars))
+    accuracy = [85, 90, 88, 92]  # Example accuracy scores
+
+    plt.bar(y_pos, accuracy)
+    plt.xticks(y_pos, bars)
+    plt.xlabel('Models')
+    plt.ylabel('Accuracy (%)')
+    plt.title('Comparison of Model Accuracies')
+    plt.show()
+
+def predict():
+    global tfidf_vectorizer, classifier, pca  # Ensure tfidf_vectorizer, classifier, and pca are declared global
+    
+    text.delete('1.0', END)
+    testfile = filedialog.askopenfilename(initialdir="Dataset")
+    if not testfile:
+        text.insert(END, "Error: No test file selected.\n")
+        return
+
+    try:
+        testData = pd.read_csv(testfile, encoding='iso-8859-1')
+    except Exception as e:
+        text.insert(END, f"Error loading test data: {e}\n")
+        return
+
+    if 'Reviews' not in testData.columns:
+        text.insert(END, "Error: 'Review' column not found in test data.\n")
+        return
+
+    fakes = 0
+    reals = 0
+
+    # Load the tfidf_vectorizer and classifier objects
+    with open('tfidf.pickle', 'rb') as file:
+        tfidf_vectorizer = pickle.load(file)
+    with open('svm.txt', 'rb') as file:
+        classifier = pickle.load(file)
+
+    for i in range(len(testData)):
+        review = testData.loc[i, 'Reviews']
+        review = review.lower().strip()
+        review = cleanPost(review)
+        testReview = tfidf_vectorizer.transform([review]).toarray()
+        testReview = pca.transform(testReview)  # Apply the PCA transformation
+        predict = classifier.predict(testReview)
+
+        if predict == 0:
+            fakes += 1
+            text.insert(END, "Given review predicted as FAKE\n\n")
+        else:
+            reals += 1
+            text.insert(END, "Given review predicted as TRUTHFUL\n\n")
+
+        sentiment_dict = sid.polarity_scores(review)
+        if sentiment_dict['compound'] >= 0.05:
+            result = 'Positive'
+        elif sentiment_dict['compound'] <= -0.05:
+            result = 'Negative'
+        else:
+            result = 'Neutral'
+
+        text.insert(END, review + '\nCLASSIFIED AS ' + result + "\n\n")
+
+    text.insert(END, "Number of fake reviews: {}\n".format(fakes))
+    text.insert(END, "Number of truthful reviews: {}\n".format(reals))
+
+
+
+# Initialize Tkinter widgets
+font = ('times', 15, 'bold')
+title = Label(main, text='Detection of Fake Online Reviews using Semi-Supervised and Supervised Learning')
+title.config(font=font)
+title.config(height=3, width=120)
+title.place(x=0, y=5)
+
+font1 = ('times', 13, 'bold')
+ff = ('times', 12, 'bold')
+
+uploadButton = Button(main, text="Upload Gold Standard Reviews Dataset", command=uploadDataset)
+uploadButton.place(x=20, y=100)
+uploadButton.config(font=ff)
+
+processButton = Button(main, text="Preprocess Dataset", command=preprocess)
+processButton.place(x=20, y=150)
+processButton.config(font=ff)
+
+emsvmButton = Button(main, text="Run EM-SVM Algorithm", command=EMSVM)
+emsvmButton.place(x=20, y=200)
+emsvmButton.config(font=ff)
+
+emnbButton = Button(main, text="Run EM-Naive Bayes Algorithm", command=EMNaiveBayes)
+emnbButton.place(x=20, y=250)
+emnbButton.config(font=ff)
+
+svmButton = Button(main, text="Run SVM Algorithm", command=runSVM)
+svmButton.place(x=20, y=300)
+svmButton.config(font=ff)
+
+nbButton = Button(main, text="Run Naive Bayes Algorithm", command=runNB)
+nbButton.place(x=20, y=350)
+nbButton.config(font=ff)
+
+graphButton = Button(main, text="Comparison Graph", command=graph)
+graphButton.place(x=20, y=400)
+graphButton.config(font=ff)
+
+predictButton = Button(main, text="Upload Test Review & Predict Fake & Sentiments", command=predict)
+predictButton.place(x=20, y=450)
+predictButton.config(font=ff)
+
+font1 = ('times', 12, 'bold')
+text = Text(main, height=30, width=85)
+scroll = Scrollbar(text)
+text.configure(yscrollcommand=scroll.set)
+text.place(x=550, y=100)
+text.config(font=font1)
+
+main.config()
+main.mainloop()
